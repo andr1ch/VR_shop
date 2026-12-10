@@ -51,7 +51,9 @@ public static class VerifyStoreCheckout
         product.Body.position = basket.transform.position + Vector3.up * .75f;
         await Frames(); await Grab(hand, product.Grab);
         hand.transform.position += basket.transform.TransformPoint(new Vector3(0, .05f, 0)) - product.Body.worldCenterOfMass;
-        await Frames(8); Release(hand, product.Grab); await Frames(10);
+        await Frames(8); Release(hand, product.Grab);
+        float deadline = Time.realtimeSinceStartup + 2f;
+        while (product.Basket != basket && Time.realtimeSinceStartup < deadline) await Frames(1);
         if (product.Basket != basket) throw new Exception("Cannot store " + product.name);
     }
     private static async Task AwaitPaid(StoreCashierController cashier, int expected)
@@ -68,6 +70,7 @@ public static class VerifyStoreCheckout
         var body = basket.GetComponent<Rigidbody>(); var basketGrab = basket.GetComponent<StoreGrabbable>();
         var all = UnityEngine.Object.FindObjectsByType<StoreProduct>(FindObjectsSortMode.None);
         var items = new[] { "Cube.141", "Cube.142", "Cube.143", "Cube.144" }.Select(name => all.First(p => p.name == name)).ToArray();
+        var originalRotations = items.Select(p => p.transform.rotation).ToArray();
         UnityEngine.Object.FindFirstObjectByType<StoreInteractionRange>().enabled = false;
         var go = new GameObject("Checkout Test Hand"); var hand = go.AddComponent<CheckoutTestHand>();
         Vector3 counter = new Vector3(29.55f, 1.10f, 19.55f);
@@ -103,7 +106,15 @@ public static class VerifyStoreCheckout
             await Grab(hand, items[1].Grab); hand.transform.position += Vector3.up * .8f; await Frames(5);
             Check(cashier.PaymentCount == 0 && !items[1].IsPaid, "removing product during processing cancels payment");
             await Seconds(1.5f); Check(cashier.PaymentCount == 0, "cancelled purchase waits for basket resubmission");
-            Release(hand, items[1].Grab); await Frames(2); items[1].Body.isKinematic = true;
+            Release(hand, items[1].Grab); await Frames(2);
+            // Stage the removed item away from the basket before moving the fixture;
+            // otherwise it can fall back into the basket during resubmission.
+            items[1].RemoveFromBasket();
+            items[1].Body.isKinematic = true; items[1].Body.useGravity = false;
+            items[1].Body.position = far + Vector3.up * 2f;
+            items[1].transform.position = items[1].Body.position;
+            items[1].Body.rotation = originalRotations[1];
+            items[1].transform.rotation = originalRotations[1];
             await Grab(hand, basketGrab); await PositionHeldBasket(hand, basket, far); Release(hand, basketGrab);
             body.isKinematic = true; body.position = far; body.rotation = Quaternion.identity; await Frames();
             await AddProduct(hand, basket, items[1]);

@@ -7,7 +7,10 @@ public sealed class StoreProduct : MonoBehaviour
     public StoreGrabbable Grab { get; private set; }
     public Rigidbody Body { get; private set; }
     public Collider[] Colliders { get; private set; }
+    private Renderer visual;
+    public Material ProductMaterial => visual != null ? visual.sharedMaterial : null;
     public bool IsPaid { get; private set; }
+    public RigidbodyInterpolation FreeInterpolation => freeInterpolation;
     private Transform shelfParent;
     private RigidbodyInterpolation freeInterpolation;
     private Vector3 storedPosition;
@@ -17,6 +20,7 @@ public sealed class StoreProduct : MonoBehaviour
 
     private void Awake()
     {
+        visual = GetComponent<Renderer>();
         Grab = GetComponent<StoreGrabbable>();
         Body = GetComponent<Rigidbody>();
         Colliders = GetComponentsInChildren<Collider>();

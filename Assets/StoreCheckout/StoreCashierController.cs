@@ -18,7 +18,12 @@ public sealed class StoreCashierController : MonoBehaviour
     private StoreCashierProcessingState processing;
     private StoreCashierPaidState paid;
     private StoreBasket cancelledBasket;
+    private float cancelledOutsideSince = -1f;
 
+    public event System.Action DisplayChanged;
+    public int CurrentTotalCents { get; private set; }
+    public int LastTotalCents { get; private set; }
+    private readonly List<StoreProduct> priceBuffer = new List<StoreProduct>();
     public StoreCheckoutStatus Status { get; private set; }
     public int PaymentCount { get; private set; }
     public int LastPurchasedCount { get; private set; }
@@ -65,10 +70,17 @@ public sealed class StoreCashierController : MonoBehaviour
 
     internal StoreBasket FindReadyBasket()
     {
-        if (cancelledBasket != null && (!Contains(cancelledBasket) || cancelledBasket.IsHeld))
+        if (cancelledBasket != null)
         {
-            cancelledBasket = null;
-            ShowWaiting();
+            bool outside = !Contains(cancelledBasket);
+            if (outside && cancelledOutsideSince < 0) cancelledOutsideSince = Time.time;
+            if (!outside) cancelledOutsideSince = -1f;
+            if (cancelledBasket.IsHeld || (outside && Time.time - cancelledOutsideSince > .5f))
+            {
+                cancelledBasket = null;
+                cancelledOutsideSince = -1f;
+                ShowWaiting();
+            }
         }
         baskets.RemoveWhere(b => b == null);
         foreach (var basket in baskets)
@@ -86,6 +98,7 @@ public sealed class StoreCashierController : MonoBehaviour
 
     internal void CompletePayment(List<StoreProduct> purchase)
     {
+        LastTotalCents = SumPrices(purchase);
         foreach (var product in purchase) product.MarkPaid();
         LastPurchasedCount = purchase.Count;
         PaymentCount++;
@@ -98,6 +111,7 @@ public sealed class StoreCashierController : MonoBehaviour
     internal void Cancel(StoreBasket basket)
     {
         cancelledBasket = basket;
+        cancelledOutsideSince = -1f;
         Wait();
     }
     internal void ShowWaiting() => Show(StoreCheckoutStatus.Waiting,
@@ -105,6 +119,8 @@ public sealed class StoreCashierController : MonoBehaviour
         new Color(.13f, .55f, .7f));
     internal void Process(StoreBasket basket)
     {
+        basket.CopyUnpaidProducts(priceBuffer);
+        CurrentTotalCents = SumPrices(priceBuffer);
         processing.Basket = basket;
         ChangeState(processing);
     }
@@ -112,6 +128,14 @@ public sealed class StoreCashierController : MonoBehaviour
     {
         paid.Basket = basket;
         ChangeState(paid);
+    }
+
+    private static int SumPrices(List<StoreProduct> products)
+    {
+        int cents = 0;
+        foreach (var product in products)
+            if (product != null && !product.IsPaid) cents += StoreShoppingSession.Current != null ? StoreShoppingSession.Current.PriceOf(product) : 100;
+        return cents;
     }
 
     private void ChangeState(IStoreCashierState next)
@@ -125,6 +149,8 @@ public sealed class StoreCashierController : MonoBehaviour
     internal void Show(StoreCheckoutStatus status, string message, Color color)
     {
         Status = status;
+        if (status == StoreCheckoutStatus.Waiting) CurrentTotalCents = 0;
+        DisplayChanged?.Invoke();
         if (statusText != null) statusText.text = message;
         if (placementMarker == null) return;
         placementMarker.GetPropertyBlock(markerProperties);

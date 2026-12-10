@@ -16,7 +16,11 @@ public sealed class StoreGrabbable : XRGrabInteractable
     protected override void OnSelectEntering(SelectEnterEventArgs args)
     {
         var product = GetComponent<StoreProduct>();
-        if (product != null) product.RemoveFromBasket();
+        if (product != null)
+        {
+            product.RemoveFromBasket();
+            body.interpolation = product.FreeInterpolation;
+        }
         // XRI records this state during Grab(), and restores it on release.
         body.isKinematic = false;
         body.useGravity = true;

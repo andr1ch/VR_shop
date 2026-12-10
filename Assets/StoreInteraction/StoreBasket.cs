@@ -10,10 +10,20 @@ public sealed class StoreBasket : MonoBehaviour
     private readonly HashSet<StoreProduct> products = new HashSet<StoreProduct>();
     private readonly HashSet<StoreProduct> candidates = new HashSet<StoreProduct>();
     private readonly List<StoreProduct> candidateBuffer = new List<StoreProduct>();
+    private readonly List<Bounds> occupied = new List<Bounds>(32);
+    private readonly List<float> xs = new List<float>(68);
+    private readonly List<float> zs = new List<float>(68);
+    private readonly List<float> levels = new List<float>(34);
     private Collider[] basketColliders;
     private StoreGrabbable grab;
     private const float Gap = .004f;
     private const float Epsilon = .0001f;
+    public event System.Action ContentsChanged;
+    public void CopyProducts(List<StoreProduct> destination)
+    {
+        destination.Clear();
+        foreach (var product in products) if (product != null) destination.Add(product);
+    }
     public Transform Contents => contents;
     public int Count => products.Count;
     public bool IsHeld => grab != null && grab.isSelected;
@@ -95,6 +105,7 @@ public sealed class StoreBasket : MonoBehaviour
             SetPairCollisions(product, incoming, true);
         product.StoreIn(this, position, product.transform.rotation);
         products.Add(product);
+        ContentsChanged?.Invoke();
         candidates.Remove(product);
         if (AudioManager.Instance != null)
             AudioManager.Instance.PlayAtPosition(placementSound, product.transform.position);
@@ -108,10 +119,12 @@ public sealed class StoreBasket : MonoBehaviour
         Vector3 max = storageZone.center + storageZone.size * .5f;
         Vector3 half = item.extents;
         if (item.size.x > storageZone.size.x || item.size.z > storageZone.size.z) return false;
-        var occupied = new List<Bounds>(products.Count);
-        var xs = new List<float> { Mathf.Clamp(item.center.x, min.x + half.x, max.x - half.x), min.x + half.x, max.x - half.x };
-        var zs = new List<float> { Mathf.Clamp(item.center.z, min.z + half.z, max.z - half.z), min.z + half.z, max.z - half.z };
-        var levels = new List<float> { min.y };
+        occupied.Clear(); xs.Clear(); zs.Clear(); levels.Clear();
+        xs.Add(Mathf.Clamp(item.center.x, min.x + half.x, max.x - half.x));
+        xs.Add(min.x + half.x); xs.Add(max.x - half.x);
+        zs.Add(Mathf.Clamp(item.center.z, min.z + half.z, max.z - half.z));
+        zs.Add(min.z + half.z); zs.Add(max.z - half.z);
+        levels.Add(min.y);
         foreach (var stored in products)
         {
             if (stored == null) continue;
@@ -154,7 +167,8 @@ public sealed class StoreBasket : MonoBehaviour
 
     public void Remove(StoreProduct product)
     {
-        products.Remove(product);
+        bool removed = products.Remove(product);
+        if (removed) ContentsChanged?.Invoke();
         if (product == null) return;
         SetBasketCollisions(product, false);
         if (OverlapsZone(product))

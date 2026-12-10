@@ -11,6 +11,7 @@ public sealed class StoreInteractionFeedback : MonoBehaviour
     private Renderer[] renderers;
     private MaterialPropertyBlock[] original;
     private MaterialPropertyBlock block;
+    private bool highlighted;
     private static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
     private static readonly int ColorId = Shader.PropertyToID("_Color");
 
@@ -19,6 +20,8 @@ public sealed class StoreInteractionFeedback : MonoBehaviour
         interactable = GetComponent<XRBaseInteractable>();
         renderers = GetComponentsInChildren<Renderer>();
         block = new MaterialPropertyBlock();
+        original = new MaterialPropertyBlock[renderers.Length];
+        for (int i = 0; i < original.Length; i++) original[i] = new MaterialPropertyBlock();
     }
 
     private void OnEnable()
@@ -38,12 +41,11 @@ public sealed class StoreInteractionFeedback : MonoBehaviour
 
     private void OnHoverEntered(HoverEnterEventArgs args)
     {
-        if (original != null) return;
-        original = new MaterialPropertyBlock[renderers.Length];
+        if (highlighted) return;
+        highlighted = true;
         for (int i = 0; i < renderers.Length; i++)
         {
             if (renderers[i] == null) continue;
-            original[i] = new MaterialPropertyBlock();
             renderers[i].GetPropertyBlock(original[i]);
             renderers[i].GetPropertyBlock(block);
             block.SetColor(BaseColor, hoverColor);
@@ -62,9 +64,9 @@ public sealed class StoreInteractionFeedback : MonoBehaviour
 
     private void Restore()
     {
-        if (original == null) return;
+        if (!highlighted) return;
         for (int i = 0; i < renderers.Length; i++)
             if (renderers[i] != null) renderers[i].SetPropertyBlock(original[i]);
-        original = null;
+        highlighted = false;
     }
 }
