@@ -1,4 +1,3 @@
-using System.Collections;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
@@ -15,6 +14,10 @@ public sealed class StoreUIManager : MonoBehaviour
     [SerializeField] private Button exitButton;
     [SerializeField] private Button menuButton;
     [SerializeField] private Text loadingText;
+    [SerializeField] private Slider loadingProgress;
+    private AsyncOperation sceneLoad;
+    private string pendingScene;
+    private int loadingFrame;
     [SerializeField] private bool mainMenu;
     [SerializeField] private Transform windowAnchor;
     [SerializeField] private Transform viewer;
@@ -36,9 +39,18 @@ public sealed class StoreUIManager : MonoBehaviour
         if (exitButton != null) exitButton.onClick.AddListener(ExitApplication);
         if (menuButton != null) menuButton.onClick.AddListener(ReturnToMenu);
     }
-    private void Start() => StoreSimulatorSceneBinding.Bind();
+    private void Start()
+    {
+        StoreSimulatorSceneBinding.Bind();
+        if (loadingProgress != null) loadingProgress.gameObject.SetActive(false);
+    }
     private void Update()
     {
+        if (loading)
+        {
+            UpdateSceneLoading();
+            return;
+        }
         var keyboard = Keyboard.current;
         if ((keyboard != null && keyboard.escapeKey.wasPressedThisFrame) || (menuAction != null && menuAction.WasPressedThisFrame()))
         {
@@ -65,14 +77,61 @@ public sealed class StoreUIManager : MonoBehaviour
     private void Load(string scene)
     {
         if (loading) return;
+        if (!Application.CanStreamedLevelBeLoaded(scene))
+        {
+            if (loadingText != null) loadingText.text = "Не удалось найти сцену магазина. Повторите запуск.";
+            Debug.LogError($"Scene is not available in the build: {scene}", this);
+            return;
+        }
         loading = true;
-        StartCoroutine(LoadRoutine(scene));
+        pendingScene = scene;
+        loadingFrame = Time.frameCount;
+        if (loadingText != null) loadingText.text = "Загрузка магазина — 0%";
+        if (loadingProgress != null)
+        {
+            loadingProgress.value = 0f;
+            loadingProgress.gameObject.SetActive(true);
+        }
+        SetMenuInteractable(false);
+        Canvas.ForceUpdateCanvases();
     }
-    private IEnumerator LoadRoutine(string scene)
+    private void UpdateSceneLoading()
     {
-        if (loadingText != null) loadingText.text = "Загрузка...";
-        var operation = SceneManager.LoadSceneAsync(scene);
-        while (!operation.isDone) yield return null;
+        // Give the loading UI a rendered frame before Unity starts reading the scene.
+        if (Time.frameCount <= loadingFrame + 1) return;
+        if (sceneLoad == null)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(pendingScene)) pendingScene = mainMenu ? "SampleScene" : "MainMenu";
+                sceneLoad = SceneManager.LoadSceneAsync(pendingScene);
+                if (sceneLoad == null) throw new System.InvalidOperationException("Scene loading did not start.");
+                sceneLoad.allowSceneActivation = false;
+            }
+            catch (System.Exception exception)
+            {
+                loading = false;
+                sceneLoad = null;
+                SetMenuInteractable(true);
+                if (loadingProgress != null) loadingProgress.gameObject.SetActive(false);
+                if (loadingText != null) loadingText.text = "Ошибка загрузки. Нажмите кнопку ещё раз.";
+                Debug.LogException(exception, this);
+            }
+            return;
+        }
+        float progress = Mathf.Clamp01(sceneLoad.progress / .9f);
+        if (loadingProgress != null) loadingProgress.value = progress;
+        if (loadingText != null)
+            loadingText.text = progress < 1f ? $"Загрузка — {Mathf.FloorToInt(progress * 100f)}%" : "Запуск магазина…";
+        if (sceneLoad.progress >= .9f) sceneLoad.allowSceneActivation = true;
+    }
+    private void SetMenuInteractable(bool value)
+    {
+        if (startButton != null) startButton.interactable = value;
+        if (settingsButton != null) settingsButton.interactable = value;
+        if (informationButton != null) informationButton.interactable = value;
+        if (exitButton != null) exitButton.interactable = value;
+        if (menuButton != null) menuButton.interactable = value;
     }
     public void ExitApplication()
     {

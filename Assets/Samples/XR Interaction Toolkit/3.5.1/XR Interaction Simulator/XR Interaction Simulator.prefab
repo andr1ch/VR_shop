@@ -50,8 +50,8 @@ MonoBehaviour:
   m_CameraTransform: {fileID: 0}
   m_LeftControllerTransform: {fileID: 0}
   m_RightControllerTransform: {fileID: 0}
-  m_LeftHandTransform: {fileID: 0}
-  m_RightHandTransform: {fileID: 0}
+  m_LeftHandAimTransform: {fileID: 0}
+  m_RightHandAimTransform: {fileID: 0}
   m_DeviceLifecycleManager: {fileID: 3966192772413791964}
   m_HandPlaybackManager: {fileID: 8031605675589883834}
   m_InteractionSimulatorUI: {fileID: 8640641445779114434, guid: be0c86f67bf3f46659373b3776d9ecbb, type: 3}

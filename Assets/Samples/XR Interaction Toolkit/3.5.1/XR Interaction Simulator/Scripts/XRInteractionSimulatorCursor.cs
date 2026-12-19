@@ -88,6 +88,49 @@ namespace UnityEngine.XR.Interaction.Toolkit.Samples.InteractionSimulator
         Vector2 m_LeftHandCursorOffset;
 
         XRInteractionSimulator m_Simulator;
+        bool m_SoftwareCursor;
+        bool m_PreviousCursorVisible;
+
+        void SetSoftwareCursor(bool active)
+        {
+            if (active == m_SoftwareCursor) return;
+            if (active)
+            {
+                m_PreviousCursorVisible = Cursor.visible;
+                Cursor.visible = false;
+            }
+            else Cursor.visible = m_PreviousCursorVisible;
+            m_SoftwareCursor = active;
+        }
+
+        void OnGUI()
+        {
+            if (!m_SoftwareCursor || Event.current.type != EventType.Repaint || m_Simulator == null) return;
+            Texture2D texture = null;
+            Vector2 hotspot = Vector2.zero;
+            switch (m_CursorIcon)
+            {
+                case CursorIcon.HMD: texture = m_HMDCursor; break;
+                case CursorIcon.LeftController: texture = m_LeftControllerCursor; hotspot = m_LeftControllerCursorOffset; break;
+                case CursorIcon.RightController: texture = m_RightControllerCursor; break;
+                case CursorIcon.BothControllers: texture = m_BothControllerCursor; break;
+                case CursorIcon.LeftHand: texture = m_LeftHandCursor; hotspot = m_LeftHandCursorOffset; break;
+                case CursorIcon.RightHand: texture = m_RightHandCursor; break;
+                case CursorIcon.BothHands: texture = m_BothHandCursor; break;
+            }
+            if (texture == null) return;
+            // Draw the existing simulator icon at the actual aiming point,
+            // rather than at the physical mouse position used during Alt rotation.
+            Vector2 point = m_Simulator.mousePointInput.ReadValue();
+            Color previousColor = GUI.color;
+            int previousDepth = GUI.depth;
+            GUI.color = Color.white;
+            GUI.depth = -1000;
+            GUI.DrawTexture(new Rect(point.x - hotspot.x, Screen.height - point.y - hotspot.y,
+                texture.width, texture.height), texture);
+            GUI.color = previousColor;
+            GUI.depth = previousDepth;
+        }
 
         /// <summary>
         /// See <see cref="MonoBehaviour"/>.
@@ -149,6 +192,7 @@ namespace UnityEngine.XR.Interaction.Toolkit.Samples.InteractionSimulator
         /// </summary>
         void OnDisable()
         {
+            SetSoftwareCursor(false);
             SetCursor(CursorIcon.None);
         }
 
@@ -169,6 +213,8 @@ namespace UnityEngine.XR.Interaction.Toolkit.Samples.InteractionSimulator
         /// </summary>
         void Update()
         {
+            SetSoftwareCursor(m_Simulator.pointAndClickActive && Application.isFocused &&
+                m_Simulator.mousePointInput != null && m_Simulator.mousePointInput.bypass != null);
             if (!m_Simulator.pointAndClickActive)
             {
                 SetCursor(CursorIcon.None);
