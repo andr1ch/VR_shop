@@ -14,6 +14,10 @@ public sealed class StoreSimulatorRotationLock : MonoBehaviour, IXRInputValueRea
     private Vector2 aimPosition;
     private Vector2 previousMousePosition;
     private bool initialized;
+    private bool rotatingLastFrame;
+    private CursorLockMode savedCursorLock;
+    private bool savedCursorVisible;
+    private bool skipWarpFrame;
 
     private void OnEnable()
     {
@@ -47,15 +51,41 @@ public sealed class StoreSimulatorRotationLock : MonoBehaviour, IXRInputValueRea
         var keyboard = Keyboard.current;
         bool rotating = keyboard != null &&
             (keyboard.leftAltKey.isPressed || keyboard.rightAltKey.isPressed);
+        if (rotating && !rotatingLastFrame)
+        {
+            savedCursorLock = Cursor.lockState;
+            savedCursorVisible = Cursor.visible;
+            // Relative motion keeps working even after a long rotation.
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+        }
+        else if (!rotating && rotatingLastFrame)
+        {
+            RestoreCursor();
+            rotatingLastFrame = false;
+            previousMousePosition = aimPosition;
+            skipWarpFrame = true;
+            return;
+        }
+        rotatingLastFrame = rotating;
         if (!rotating)
         {
-            aimPosition += position - previousMousePosition;
+            // A warp is applied by the input backend on its next update.
+            // Do not feed that synthetic displacement back into the aim.
+            if (skipWarpFrame) skipWarpFrame = false;
+            else aimPosition += position - previousMousePosition;
             aimPosition.x = Mathf.Clamp(aimPosition.x, 0f, Screen.width);
             aimPosition.y = Mathf.Clamp(aimPosition.y, 0f, Screen.height);
         }
-        // Consume rotation motion without ever warping the system cursor or
-        // replaying the accumulated displacement into the controller.
         previousMousePosition = position;
+    }
+
+    private void RestoreCursor()
+    {
+        Cursor.lockState = savedCursorLock;
+        Cursor.visible = savedCursorVisible;
+        if (savedCursorLock == CursorLockMode.None && Mouse.current != null)
+            Mouse.current.WarpCursorPosition(aimPosition);
     }
 
     public Vector2 ReadValue() => aimPosition;
@@ -63,6 +93,9 @@ public sealed class StoreSimulatorRotationLock : MonoBehaviour, IXRInputValueRea
 
     private void OnDisable()
     {
+        if (rotatingLastFrame) RestoreCursor();
+        rotatingLastFrame = false;
+        skipWarpFrame = false;
         if (pointInput != null && ReferenceEquals(pointInput.bypass, this))
             pointInput.bypass = previousBypass;
         initialized = false;

@@ -8,6 +8,7 @@ using UnityEngine.XR.Interaction.Toolkit.Inputs.Simulation;
 // Shelf objects sleep until their first grab, then behave as throwable rigidbodies.
 public sealed class StoreGrabbable : XRGrabInteractable
 {
+    public bool IsShelfPickup { get; private set; }
     private Rigidbody body;
     private DesktopRotation desktopRotation;
     private StoreGrabObstacleConstraint obstacleConstraint;
@@ -22,6 +23,7 @@ public sealed class StoreGrabbable : XRGrabInteractable
     protected override void OnSelectEntering(SelectEnterEventArgs args)
     {
         var product = GetComponent<StoreProduct>();
+        IsShelfPickup = product != null && product.Basket == null && body.isKinematic;
         if (product != null)
         {
             product.RemoveFromBasket();

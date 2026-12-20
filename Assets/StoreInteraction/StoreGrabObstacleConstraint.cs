@@ -12,12 +12,12 @@ public sealed class StoreGrabObstacleConstraint : IXRGrabTransformer
     private readonly List<Shape> shapes = new();
     private readonly RaycastHit[] hits = new RaycastHit[128];
     private readonly Collider[] overlaps = new Collider[128];
-    private readonly HashSet<Collider> initialContacts = new();
-    private readonly List<Collider> clearedContacts = new();
     private Rigidbody body;
     private Transform root;
     private Pose safePose;
     private float rotationStep;
+    private Vector3 pivotOffset;
+    private bool shelfExtraction;
     public bool canProcess => shapes.Count > 0;
 
     public StoreGrabObstacleConstraint(XRGrabInteractable item) => OnLink(item);
@@ -43,14 +43,17 @@ public sealed class StoreGrabObstacleConstraint : IXRGrabTransformer
     public void OnGrab(XRGrabInteractable item)
     {
         shapes.Clear();
-        initialContacts.Clear();
-        safePose = new Pose(body.position, body.rotation);
         Quaternion inverse = Quaternion.Inverse(body.rotation);
+        // Imported meshes can have a pivot far outside the package. Constrain
+        // translation and rotation around its physical centre, then convert back.
+        pivotOffset = inverse * (body.worldCenterOfMass - body.position);
+        safePose = new Pose(body.worldCenterOfMass, body.rotation);
+        shelfExtraction = item is StoreGrabbable grab && grab.IsShelfPickup;
         float radius = .01f;
         float thickness = .025f;
         foreach (var collider in item.GetComponentsInChildren<Collider>())
         {
-            if (!collider.enabled || collider.isTrigger) continue;
+            if (!collider.enabled || collider.isTrigger || collider.attachedRigidbody != body) continue;
             Bounds bounds;
             if (collider is BoxCollider box) bounds = new Bounds(box.center, box.size);
             else if (collider is MeshCollider mesh && mesh.convex && mesh.sharedMesh != null)
@@ -70,9 +73,9 @@ public sealed class StoreGrabObstacleConstraint : IXRGrabTransformer
             var shape = new Shape
             {
                 collider = collider,
-                offset = inverse * (collider.transform.position - body.position),
+                offset = inverse * (collider.transform.position - safePose.position),
                 rotation = inverse * collider.transform.rotation,
-                centre = inverse * (collider.transform.TransformPoint(bounds.center) - body.position),
+                centre = inverse * (collider.transform.TransformPoint(bounds.center) - safePose.position),
                 halfSize = Vector3.Scale(bounds.extents, scale)
             };
             shapes.Add(shape);
@@ -82,25 +85,14 @@ public sealed class StoreGrabObstacleConstraint : IXRGrabTransformer
         // Small angular increments keep thin basket walls from rotating through
         // another collider between otherwise clear start and end orientations.
         rotationStep = Mathf.Clamp(Mathf.Max(.001f, thickness * .5f) / radius * Mathf.Rad2Deg, .1f, 4f);
-        // Shelf stock can start touching or slightly intersecting the shelf and
-        // adjacent packages. Do not imprison it in those existing contacts.
-        foreach (var shape in shapes)
-        {
-            int count = Physics.OverlapBoxNonAlloc(safePose.position + safePose.rotation * shape.centre,
-                shape.halfSize + Vector3.one * (Skin * 2f), overlaps,
-                safePose.rotation * shape.rotation, Physics.AllLayers, QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < count; i++)
-                if (Blocks(shape.collider, overlaps[i])) initialContacts.Add(overlaps[i]);
-        }
     }
 
     public void Process(XRGrabInteractable item, XRInteractionUpdateOrder.UpdatePhase phase,
         ref Pose targetPose, ref Vector3 localScale)
     {
         if (shapes.Count == 0) return;
-        RefreshInitialContacts();
         RecoverContact();
-        Vector3 movement = targetPose.position - safePose.position;
+        Vector3 movement = targetPose.position + targetPose.rotation * pivotOffset - safePose.position;
         // Stop at a surface and use only the remaining tangential movement.
         for (int slide = 0; slide < 3 && movement.sqrMagnitude > .00000001f; slide++)
         {
@@ -119,30 +111,7 @@ public sealed class StoreGrabObstacleConstraint : IXRGrabTransformer
             if (Penetration(new Pose(safePose.position, next), out _)) break;
             safePose.rotation = next;
         }
-        targetPose = safePose;
-    }
-
-    private void RefreshInitialContacts()
-    {
-        clearedContacts.Clear();
-        foreach (var contact in initialContacts)
-        {
-            bool stillTouching = false;
-            if (contact != null && contact.enabled)
-                foreach (var shape in shapes)
-                {
-                    if (shape.collider == null || !shape.collider.enabled) continue;
-                    int count = Physics.OverlapBoxNonAlloc(safePose.position + safePose.rotation * shape.centre,
-                        shape.halfSize + Vector3.one * (Skin * 2f), overlaps,
-                        safePose.rotation * shape.rotation, Physics.AllLayers, QueryTriggerInteraction.Ignore);
-                    if (count == overlaps.Length) { stillTouching = true; break; }
-                    for (int i = 0; i < count; i++)
-                        if (overlaps[i] == contact) { stillTouching = true; break; }
-                    if (stillTouching) break;
-                }
-            if (!stillTouching) clearedContacts.Add(contact);
-        }
-        foreach (var contact in clearedContacts) initialContacts.Remove(contact);
+        targetPose = new Pose(safePose.position - safePose.rotation * pivotOffset, safePose.rotation);
     }
 
     private float Sweep(Vector3 direction, float distance, out Vector3 normal)
@@ -155,12 +124,35 @@ public sealed class StoreGrabObstacleConstraint : IXRGrabTransformer
             Vector3 centre = safePose.position + safePose.rotation * shape.centre;
             int count = Physics.BoxCastNonAlloc(centre, shape.halfSize, direction, hits,
                 safePose.rotation * shape.rotation, distance + Skin, Physics.AllLayers, QueryTriggerInteraction.Ignore);
-            // A saturated query cannot guarantee that the closest hit was returned.
-            if (count == hits.Length) return 0f;
+            // Dense shelves can fill the reusable buffer with neighbouring stock.
+            // Retry without truncation instead of inventing a blocking surface.
+            var results = hits;
+            if (count == hits.Length)
+            {
+                results = Physics.BoxCastAll(centre, shape.halfSize, direction,
+                    safePose.rotation * shape.rotation, distance + Skin,
+                    Physics.AllLayers, QueryTriggerInteraction.Ignore);
+                count = results.Length;
+            }
             for (int i = 0; i < count; i++)
             {
-                var hit = hits[i];
+                var hit = results[i];
                 if (!Blocks(shape.collider, hit.collider)) continue;
+                // PhysX reports distance zero and normal = -castDirection when a cast
+                // starts overlapping. That synthetic normal must not trap an item
+                // which is moving away from a shelf or lifting off the floor.
+                if (hit.distance <= .00001f)
+                {
+                    if (!Physics.ComputePenetration(shape.collider,
+                        safePose.position + safePose.rotation * shape.offset,
+                        safePose.rotation * shape.rotation, hit.collider,
+                        hit.collider.transform.position, hit.collider.transform.rotation,
+                        out Vector3 separation, out float depth) || depth <= .0001f)
+                        continue;
+                    if (Vector3.Dot(direction, separation) >= -.0001f) continue;
+                    if (allowed > 0f) { allowed = 0f; normal = separation; }
+                    continue;
+                }
                 if (Vector3.Dot(direction, hit.normal) >= -.0001f) continue;
                 float travel = Mathf.Max(0f, hit.distance - Skin);
                 if (travel < allowed) { allowed = travel; normal = hit.normal; }
@@ -193,10 +185,16 @@ public sealed class StoreGrabObstacleConstraint : IXRGrabTransformer
             Quaternion rotation = pose.rotation * shape.rotation;
             int count = Physics.OverlapBoxNonAlloc(centre, shape.halfSize + Vector3.one * Skin,
                 overlaps, rotation, Physics.AllLayers, QueryTriggerInteraction.Ignore);
-            if (count == overlaps.Length) blocked = true;
+            var results = overlaps;
+            if (count == overlaps.Length)
+            {
+                results = Physics.OverlapBox(centre, shape.halfSize + Vector3.one * Skin,
+                    rotation, Physics.AllLayers, QueryTriggerInteraction.Ignore);
+                count = results.Length;
+            }
             for (int i = 0; i < count; i++)
             {
-                var other = overlaps[i];
+                var other = results[i];
                 if (!Blocks(shape.collider, other)) continue;
                 if (!Physics.ComputePenetration(shape.collider, pose.position + pose.rotation * shape.offset,
                     rotation, other, other.transform.position, other.transform.rotation,
@@ -215,7 +213,12 @@ public sealed class StoreGrabObstacleConstraint : IXRGrabTransformer
     private bool Blocks(Collider own, Collider other)
     {
         if (other == null || !other.enabled || other.isTrigger || other.transform.IsChildOf(root)) return false;
-        if (initialContacts.Contains(other)) return false;
+        // Packed shelf stock is kinematic: it cannot move aside when pulled
+        // against. It must not pin the selected package between its neighbours.
+        // Floors, shelving, basket contents and already released items still block.
+        if (shelfExtraction && other.attachedRigidbody != null && other.attachedRigidbody.isKinematic &&
+            other.attachedRigidbody.TryGetComponent<StoreProduct>(out var stock) &&
+            stock.Basket == null && !stock.Grab.isSelected) return false;
         if (Physics.GetIgnoreLayerCollision(own.gameObject.layer, other.gameObject.layer)) return false;
         return !Physics.GetIgnoreCollision(own, other);
     }
